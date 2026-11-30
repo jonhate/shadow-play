@@ -472,6 +472,12 @@ export class Show {
     this.beatIndex = -1;
     this.beatHold = 0;
     this.beatTimer = 0;
+    // 不能把上一出“举高换幕 / 双拳定格”的累积进度带进新一出。
+    this.raiseTimer = 0;
+    this.fistTimer = 0;
+    this.cueLatch = false;
+    this.cueHideUntil = 0;
+    this.ui?.setGestureHint?.(null, 0);
     this.ui?.setCue(null);
     // 每幕一首 BGM（程序合成，见 audio.js 的 BGM 表）
     this.audio?.stopVoice?.();
@@ -520,7 +526,10 @@ export class Show {
       this.nextBeat();
       return 'beat';
     }
-    this.nextScene();
+    this.nextScene().catch((error) => {
+      console.error('[show] 手动推进切幕失败', error);
+      this.ui?.toast?.('切幕未成功，可点下一出重试', 2400);
+    });
     return 'scene';
   }
 
