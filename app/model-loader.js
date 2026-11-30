@@ -89,7 +89,8 @@ export function withTimeout(promise, ms, message) {
       reject(e);
     }, ms);
   });
-  if (timer && typeof timer.unref === 'function') timer.unref();
+  // 不能 unref：悬挂的主源 Promise 没有其它事件时，Node 会在超时前退出，
+  // 导致调用方永远收不到 TimeoutError（浏览器里无 unref 方法）。
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
