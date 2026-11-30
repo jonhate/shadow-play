@@ -11,6 +11,7 @@ function fixture() {
     setProgress() {},
     setLesson() {},
     setScene() {},
+    setGestureHint() {},
     toast() {},
   };
   const audio = {
@@ -19,7 +20,7 @@ function fixture() {
     startBgm() {},
     stopVoice() {},
   };
-  const show = new Show({ stage: {}, ui, audio, catalog: {}, assets: {} });
+  const show = new Show({ stage: { clear() {} }, ui, audio, catalog: {}, assets: {} });
   show.scene = SCENES[0];
   show.sceneIndex = 0;
   return { show, seen };
@@ -86,4 +87,18 @@ test('最后一出切幕进入谢幕，不回绕为第一出', async () => {
   assert.equal(await show.nextScene(), true);
   assert.equal(show.state, STATE.AUTOPLAY);
   assert.equal(await show.nextScene(), false);
+});
+
+test('切幕时重置上出遗留的亮相/定格累计进度', async () => {
+  const { show } = fixture();
+  show.raiseTimer = 2.45;
+  show.fistTimer = 1;
+  show.cueLatch = true;
+  show.cueHideUntil = 999;
+  await show.loadScene(1);
+  assert.equal(show.sceneIndex, 1);
+  assert.equal(show.raiseTimer, 0);
+  assert.equal(show.fistTimer, 0);
+  assert.equal(show.cueLatch, false);
+  assert.equal(show.cueHideUntil, 0);
 });
