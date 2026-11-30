@@ -357,6 +357,7 @@ export class Show {
     this.beatIndex = -1;
     this.beatTimer = 0;
     this.beatHold = 0;
+    this.sceneChanging = false; // 防止快速点击“下一出”导致异步加载乱序
     this.posture = null; // 'bow' | 'flourish' | 'swing' | null
     this.lastPosture = null;
     this.swingLatch = 0; // 甩袖是瞬时动作，检测到后保持 0.5 秒
@@ -471,6 +472,12 @@ export class Show {
     this.beatIndex = -1;
     this.beatHold = 0;
     this.beatTimer = 0;
+    // 不能把上一出“举高换幕 / 双拳定格”的累积进度带进新一出。
+    this.raiseTimer = 0;
+    this.fistTimer = 0;
+    this.cueLatch = false;
+    this.cueHideUntil = 0;
+    this.ui?.setGestureHint?.(null, 0);
     this.ui?.setCue(null);
     // 每幕一首 BGM（程序合成，见 audio.js 的 BGM 表）
     this.audio?.stopVoice?.();
@@ -480,12 +487,50 @@ export class Show {
   }
 
   nextScene() {
-    // 六幕演完 → 自动演绎一段（谢幕），再回到第一出
+    // 同一时刻只允许一次换出；避免快速连点导致后返回的资源覆盖新场次。
+    if (this.sceneChanging || this.state === STATE.AUTOPLAY) return Promise.resolve(false);
     if (this.sceneIndex >= SCENES.length - 1) {
       this.startAutoplay();
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
-    return this.loadScene(this.sceneIndex + 1, { silent: false });
+    this.sceneChanging = true;
+    return Promise.resolve()
+      .then(() => this.loadScene(this.sceneIndex + 1, { silent: false }))
+      .then(() => true)
+      .finally(() => { this.sceneChanging = false; });
+  }
+
+  /** 现场兜底：识别不稳定时，观众可以按 J / 点“继续剧情”逐句前进。 */
+  advanceStory() {
+    if (this.sceneChanging) return 'loading';
+    if (this.state === STATE.AUTOPLAY || this.state === STATE.ARMING || this.state === STATE.FREEZE) {
+      return 'unavailable';
+    }
+    if (this.state === STATE.TUTORIAL) {
+      this.skipLesson();
+      return 'started';
+    }
+    if (this.state !== STATE.PLAY) {
+      this.setState(STATE.PLAY);
+      return 'started';
+    }
+    const beats = this.scene?.beats || [];
+    if (this.beatIndex < 0) {
+      this.startBeats();
+      return 'beat';
+    }
+    if (this.beatIndex < beats.length - 1) {
+      // 手动推进不改变识别逻辑；保持一次动作只进一句的闩锁。
+      this.cueLatch = true;
+      this.cueHideUntil = 0;
+      this.nextBeat();
+      return 'beat';
+    }
+    this.nextScene().catch((error) => {
+      console.error('[show] 手动推进切幕失败', error);
+      this.ui?.toast?.('切幕未成功，可点下一出重试', 2400);
+    });
+    return 'scene';
   }
 
   // ---------------------------------------------------------- 自动演绎（谢幕）

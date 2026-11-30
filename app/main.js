@@ -559,6 +559,39 @@ async function boot() {
     show.startTutorial();
   });
 
+  // 右下角剧情兜底入口：不需要摄像头也能逐句推进、手动切幕。
+  // 阻止这里的 pointerdown 冒泡，避免点剧情按钮时误触发首次摄像头授权。
+  document.querySelector('.story-controls')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const advanceStory = () => {
+    const result = show.advanceStory();
+    if (result === 'started') ui.toast('执签 · 开演', 1700);
+    else if (result === 'beat') ui.toast('剧情已继续', 1200);
+    else if (result === 'scene') ui.toast('正在换下一出…', 1400);
+    else if (result === 'loading') ui.toast('正在换出，请稍候', 1200);
+    else ui.toast('请在演出中操作；谢幕或定格结束后可继续', 2300);
+  };
+  const nextSceneManual = async () => {
+    try {
+      const changed = await show.nextScene();
+      if (changed) {
+        ui.toast(show.state === STATE.AUTOPLAY ? '六出已演完 · 谢幕' : `第${show.sceneIndex + 1}出 · ${show.scene.name}`, 2100);
+      } else {
+        ui.toast('正在换出或谢幕，请稍候', 1500);
+      }
+    } catch (err) {
+      console.error('[story] 手动切幕失败', err);
+      ui.toast('切幕未成功，请重试', 2400);
+    }
+  };
+  document.getElementById('story-advance-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    advanceStory();
+  });
+  document.getElementById('story-next-scene-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    nextSceneManual();
+  });
+
   // 「音乐」开关
   document.getElementById('music-toggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -716,7 +749,8 @@ async function boot() {
       manual.right.fist = manual.left.fist;
       audio.clack(0.5);
     }
-    if (e.key === 'n' || e.key === 'N') show.nextScene();
+    if (e.key === 'n' || e.key === 'N') nextSceneManual();
+    if (e.key === 'j' || e.key === 'J') advanceStory();
     if (e.key === 'f' || e.key === 'F') {
       if (show.state === STATE.PLAY) show.enterFreeze();
     }
