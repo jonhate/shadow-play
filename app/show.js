@@ -36,7 +36,7 @@ export const SCENES = [
     name: '沙场点兵',
     subtitle: '武生武将 · 校场景',
     caption: '鞭为马，枪作阵。三根竹签，也能走遍千军万马。',
-    hint: '双手举高 = 亮相，再举一次换出目',
+    hint: '双手举高（举到画面顶部）保持两秒 = 亮相换出目',
     duet: true,
     cast: [
       { asset: '翎冠武生', x: -210, facing: 1, height: 600, lead: true },
@@ -202,24 +202,43 @@ export const LESSON = [
     title: '两手并拢，作揖',
     tip: '两只手并排靠到一拃宽、高矮差不多齐平——这就是作揖，剧情要靠它往下走',
     hold: 0.7,
-    test: (input) =>
-      !!(
+    // 界要和正式演出完全一致（bowLimits），否则照着教学做也推不动剧情
+    test: (input, show) => {
+      const lim = show.bowLimits();
+      return !!(
         input.a.left &&
         input.a.right &&
         input.a.left.open &&
         input.a.right.open &&
         input.pairDx != null &&
-        input.pairDx < 0.36 &&
+        input.pairDx < lim.near &&
         input.pairDy != null &&
-        input.pairDy < 0.16
-      ),
+        input.pairDy < lim.level
+      );
+    },
+    hint: (input, show) => {
+      const { near, level } = show.bowLimits();
+      if (!input.a.left || !input.a.right) return '两只手都要在画面里，才能并到一起';
+      if (input.pairDx != null && input.pairDx >= near) return '再靠近一点：两手并到一拃宽以内';
+      if (input.pairDy != null && input.pairDy >= level) return '放齐平：两只手要一样高';
+      return '并住别散，稳住一下';
+    },
   },
   {
     id: 'both',
     title: '双手举高，亮相',
-    tip: '两只手一起举过头顶，皮影会亮相',
+    tip: '两只手一起举过肩膀、接近画面顶部，保持半秒——皮影就亮相了',
     hold: 0.7,
     test: (input) => input.bothRaised,
+    hint: (input, show) => {
+      if (!input.a.left || !input.a.right) return '两只手都要进画面——把第二只手也抬起来';
+      const enter = show.raiseLines().enter;
+      const ly = input.handY?.left;
+      const ry = input.handY?.right;
+      if (ly == null || ry == null) return '把手掌对准镜头，看清掌面';
+      if (Math.max(ly, ry) < enter + 0.08) return '就差一点：再举高，接近画面顶部';
+      return '两只手一起举过头顶，举住别落';
+    },
   },
   SHORTCUT_LESSON,
 ];
@@ -273,15 +292,25 @@ export const LESSON_FINGER = [
     title: '作揖：两手并拢，齐平',
     tip: '捏着签也能做——两只手并排靠到一拃宽、高矮差不多齐平，就是作揖。剧情靠它往下走一句',
     hold: 0.8,
-    test: (input) =>
-      !!(
+    // 手指模式同样和正式判定对齐（bowLimits 里 fingerMode 那一档）
+    test: (input, show) => {
+      const lim = show.bowLimits();
+      return !!(
         input.a.left &&
         input.a.right &&
         input.pairDx != null &&
-        input.pairDx < 0.42 &&
+        input.pairDx < lim.near &&
         input.pairDy != null &&
-        input.pairDy < 0.18
-      ),
+        input.pairDy < lim.level
+      );
+    },
+    hint: (input, show) => {
+      const { near, level } = show.bowLimits();
+      if (!input.a.left || !input.a.right) return '两只手都要在画面里，才能并到一起';
+      if (input.pairDx != null && input.pairDx >= near) return '再靠近一点：两手并到一拃宽以内';
+      if (input.pairDy != null && input.pairDy >= level) return '放齐平：两只手要一样高';
+      return '并住别散，稳住一下';
+    },
   },
   {
     id: 'f-walk',
@@ -316,6 +345,12 @@ export class Show {
     this.lastHandsTime = -999;
     this.armingProgress = 0;
     this.raiseTimer = 0;
+    // 亮相（双手举高）的滞回锁：举上去判一次，一直保持到落下才解除。
+    // 没有它的话手抖一帧就从"举着"掉成"没举"，2.5 秒的换出目永远凑不满。
+    this.raiseLatch = false;
+    this.raiseArmed = true; // 只有手落下来过，下一次举高才重新计数
+    this.raiseEnterY = null; // 手掌 y 进入线（0=画面顶）；null = 按模式取默认，见 raiseLines()
+    this.raiseExitY = null; // 落下线，要比 enter 大（更低）
     this.fistTimer = 0;
     this.moveIntent = 0;
     this.armSideByScreen = { left: 'left', right: 'right' };
@@ -480,6 +515,10 @@ export class Show {
     this.beatTimer = 0;
     // 不能把上一出“举高换幕 / 双拳定格”的累积进度带进新一出。
     this.raiseTimer = 0;
+    // 滞回锁也要清：否则手一直举着，新一出会立刻再攒满 2.5 秒，一出接一出地跳。
+    // 观众要换下一出，得先把手放下再举一次——和"抬手亮相"的用法一致。
+    this.raiseLatch = false;
+    this.raiseArmed = false;
     this.fistTimer = 0;
     this.cueLatch = false;
     this.cueHideUntil = 0;
@@ -745,6 +784,30 @@ export class Show {
     return p;
   }
 
+  /**
+   * 亮相的进入线 / 退出线，用归一化手掌 y（0 = 画面顶、1 = 画面底）。
+   * 举过头顶大约在 0.15~0.25；肩膀约 0.40；手放桌面上是 0.7 以下。
+   * 一人两角时双手常在手边，"举高"要和日常动作拉开距离，所以收得高一点。
+   * 两条线分开（滞回），帧间抖动不会让姿态闪烁；?raiseIn= / ?raiseOut= 可现场调。
+   */
+  raiseLines() {
+    const split = !!this.splitHands;
+    return {
+      enter: this.raiseEnterY ?? (split ? 0.33 : 0.39),
+      exit: this.raiseExitY ?? (split ? 0.41 : 0.46),
+    };
+  }
+
+  /**
+   * 作揖的判定界：横向"一拃宽"、纵向"齐平"。教学关和正式演出一律用这一份，
+   * 免得出现"教学说做对了、演出里却不算"的错位（以前教学 0.36/0.16、
+   * 一人两角实际只认 0.22/0.11，照着教学做永远推不动剧情）。
+   */
+  bowLimits() {
+    if (this.fingerMode) return { near: 0.40, level: 0.16 };
+    return this.splitHands ? { near: 0.22, level: 0.11 } : { near: 0.36, level: 0.14 };
+  }
+
   gatherInput(dt, now) {
     // 手按 player 分组：0 = 观众 A（左），1 = 观众 B（右）
     const players = [{ left: null, right: null }, { left: null, right: null }];
@@ -799,12 +862,29 @@ export class Show {
     }
     const hv = (p) => (p ? (p.hand ? p.hand.vx || 0 : p.vx || 0) : 0);
     sway = Math.max(Math.abs(hv(L)), Math.abs(hv(R)));
-    // 「双手举高 · 亮相」的界线。stage y 的换算是 (0.54 - 手掌y) × 1750，
-    // 所以 200 只相当于手掌在胸口以上一点——真人演戏时双手常在那儿，
-    // 结果一抬眼就触发"亮相"，两条胳膊被抬高 110px 顶到臂展极限，手怎么动都不跟。
-    // 一人两角时更要收紧：双手都在手边是常态，只有真把手举过头顶才算亮相。
-    const raiseY = this.splitHands ? 470 : 200;
-    const bothRaised = !!(L && R) && L.stage.y > raiseY && R.stage.y > raiseY;
+    // 「双手举高 · 亮相」：不再拿 stage.y 卡一条死线（旧的 470 等于手掌 y < 0.27，
+    // 全在画面最上沿，真人举不稳；又没滞回，抖一帧就掉判，raiseTimer 还按 2 倍速回退，
+    // 结果就是"明明举了没反应"）。改用归一化手掌 y + 滞回锁，见 raiseLines()。
+    const lines = this.raiseLines();
+    const palmOf = (p) => (p && p.hand && p.hand.palm ? p.hand.palm : null);
+    const lp = palmOf(L);
+    const rp = palmOf(R);
+    const inFrame = (pt) => !!pt && pt.x > 0.01 && pt.x < 0.99;
+    const canRaise = !!(lp && rp && inFrame(lp) && inFrame(rp));
+    const aboveEnter = canRaise && lp.y < lines.enter && rp.y < lines.enter;
+    const handsDown = canRaise && (lp.y > lines.exit || rp.y > lines.exit);
+    // 只有"抬手——落下"或"手离开画面够久——再回来举手"才算重新武装。
+    // 换出目、切场次那零点几秒里两只手读不到，不能当成"放下了"，否则会一出接一出地跳。
+    const handsGone = !canRaise && this.clock - this.lastHandsTime > 0.8;
+    if (handsDown || handsGone) {
+      this.raiseLatch = false;
+      this.raiseArmed = true;
+    } else if (!canRaise) {
+      this.raiseLatch = false;
+    } else if (this.raiseArmed && !this.raiseLatch && aboveEnter) {
+      this.raiseLatch = true;
+    }
+    const bothRaised = this.raiseLatch;
 
     const result = {
       players,
@@ -816,6 +896,7 @@ export class Show {
       anyFist: !!(players[0].left?.fist || players[0].right?.fist),
       bothFist: !!(players[0].left?.fist && players[0].right?.fist),
       bothRaised,
+      handY: { left: lp ? lp.y : null, right: rp ? rp.y : null },
       pairDist,
       pairDx,
       pairDy,
@@ -836,10 +917,9 @@ export class Show {
     // 「横向够近」+「纵向基本齐平」两个条件，横向放宽到一拃宽 ≈ 画面宽的 1/3。
     // 一人两角时两只手各管一只皮影，双手本来就在中线附近、高度也常齐平——
     // 阈值不收紧的话，"正常演两个角色"会被误判成作揖，把两条胳膊拽到胸前定住，
-    // 手怎么动都不跟（这就是"手臂卡着"的来源之一）。
-    const duoHands = !!this.splitHands;
-    const nearLimit = this.fingerMode ? 0.40 : duoHands ? 0.22 : 0.36;
-    const levelLimit = this.fingerMode ? 0.16 : duoHands ? 0.11 : 0.14;
+    // 手怎么动都不跟（这就是"手臂卡着"的来源之一）。界由 bowLimits() 统一给出，
+    // 教学关拿的是同一份，不会再出现"教学过了、演出不认"。
+    const { near: nearLimit, level: levelLimit } = this.bowLimits();
     const near =
       input.pairDx != null &&
       input.pairDx < nearLimit &&
@@ -1021,16 +1101,18 @@ export class Show {
 
     const moved = !step.travel || this.lessonTravel >= step.travel;
     const rolled = !step.roll || this.lessonRoll >= step.roll;
-    const ok = step.test(input) && moved && rolled;
+    const ok = step.test(input, this) && moved && rolled;
     this.lessonHold = ok ? this.lessonHold + dt : Math.max(0, this.lessonHold - dt * 2);
     const p = Math.min(1, this.lessonHold / step.hold);
+    // 没做到位的时候给一句"差在哪儿"的提示，别让观众对着同一句话反复猜
+    const tip = (!ok && typeof step.hint === 'function' && step.hint(input, this)) || step.tip;
 
     this.ui?.setLesson({
       visible: true,
       index: this.lessonIndex,
       total: this.lessonSteps.length,
       title: step.title,
-      tip: step.tip,
+      tip,
       figure: step.figure,
       progress: p,
     });

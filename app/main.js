@@ -918,6 +918,12 @@ async function boot() {
   const claimMode = params.get('claim');
   if (claimMode === 'nearest' || claimMode === '0') show.claimSticky = false;
   if (claimMode === 'sticky' || claimMode === '1') show.claimSticky = true;
+  // 亮相（双手举高）的进入/落下线：手掌 y 归一化坐标，0 = 画面顶。
+  // 现场觉得"举了没反应"就调大一点（如 ?raiseIn=0.38），觉得"手一举就乱触发"就调小。
+  const raiseIn = parseFloat(params.get('raiseIn'));
+  const raiseOut = parseFloat(params.get('raiseOut'));
+  if (Number.isFinite(raiseIn)) show.raiseEnterY = Math.min(0.9, Math.max(0.05, raiseIn));
+  if (Number.isFinite(raiseOut)) show.raiseExitY = Math.min(0.95, Math.max(0.1, raiseOut));
   syncHandsBtn();
   show.handClaims?.clear?.();
   audio.loadLines?.(); // 有配置台词配音就加载清单
