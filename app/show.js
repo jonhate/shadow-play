@@ -364,6 +364,12 @@ export class Show {
     this.cueHideUntil = 0; // 刚过一拍时短暂隐藏提示条
     this.rollZero = { left: null, right: null }; // 捏住那一刻的掌面角，作为转腕零点
     this.handClaims = new Map(); // 手（label）→ 它正在管的皮影，换手/丢手都不轻易改派
+    // 认领的"保鲜期"：手离开画面超过这么久就释放它的认领，回来时按最近重新分配。
+    // 太短（<1 秒）会让正常的遮挡、MediaPipe 掉帧也换人；太长（>3 秒）皮影会横穿
+    // 半个屏幕去找手（"手从左走到右，皮影从右边飘过来"就是这么来的）。
+    this.claimHoldSec = 1.5;
+    this.claimSticky = true; // false = 纯最近跟随（每帧重算，?claim=nearest 可切）
+    this.handClaimSeen = new Map(); // 手（label）→ 最后一次见到它时的 this.clock
     this.postureTimer = 0;
     this.prevPalmX = null;
     // 自动演绎
@@ -1454,7 +1460,7 @@ export class Show {
       const taken = new Set();
       const claimFor = (h) => {
         const key = h.h.label || h.side;
-        const want = this.handClaims.get(key);
+        const want = this.claimSticky ? this.handClaims.get(key) : null;
         if (want && puppets.includes(want) && !taken.has(want)) return want;
         const tgt = this.followTargetX(h.h, lead);
         let best = null;
@@ -1480,12 +1486,26 @@ export class Show {
       }
       this.leadMove = 0;
       this.supportMove = 0;
+      // ---- 认领保鲜：手离开画面超过 claimHoldSec，就作废它原来的认领。
+      // 否则"手从左半屏走到右半屏""手离开很久再回来"都会让那只皮影从远处横穿过来
+      // 找手；作废之后它会按"离哪只皮影最近"重新认领，就近接管。
+      const presentKeys = new Set(hands.map((h) => h.h.label || h.side));
+      for (const key of [...this.handClaims.keys()]) {
+        if (presentKeys.has(key)) continue;
+        const seen = this.handClaimSeen.get(key);
+        if (seen == null || this.clock - seen > this.claimHoldSec) {
+          this.handClaims.delete(key);
+          this.handClaimSeen.delete(key);
+        }
+      }
       const moves = new Map();
       for (const h of hands) {
         const target = claimFor(h);
         if (!target || taken.has(target)) continue;
         taken.add(target);
-        this.handClaims.set(h.h.label || h.side, target);
+        const key = h.h.label || h.side;
+        this.handClaims.set(key, target);
+        this.handClaimSeen.set(key, this.clock);
         moves.set(target, this.drivePuppetWithHand(target, h.h, h.side, dt));
       }
       this.leadMove = moves.get(lead) || 0;

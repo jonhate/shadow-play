@@ -684,6 +684,7 @@ async function boot() {
         }
         // 换模式时清掉旧的手→皮影认领，免得新手势被派到上一模式认领过的那只
         show.handClaims?.clear?.();
+        show.handClaimSeen?.clear?.();
         show.mainSides?.clear?.();
         show.mainSideTimer?.clear?.();
         syncHandsBtn();
@@ -911,6 +912,12 @@ async function boot() {
   }
   if (params.get('split') === '1') show.splitHands = true;
   if (params.get('split') === '0') show.splitHands = false;
+  // 手→皮影的绑定策略：默认"固定手"（认领制，手离开画面超过 claimHoldSec 才释放）。
+  // ?claim=nearest 改成纯最近跟随（每帧重算，跟手更紧但双手靠近/交叉时会当场互换）；
+  // ?claim=sticky 显式要固定手。现场调试手感时可以直接改地址栏对比。
+  const claimMode = params.get('claim');
+  if (claimMode === 'nearest' || claimMode === '0') show.claimSticky = false;
+  if (claimMode === 'sticky' || claimMode === '1') show.claimSticky = true;
   syncHandsBtn();
   show.handClaims?.clear?.();
   audio.loadLines?.(); // 有配置台词配音就加载清单
